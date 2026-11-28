@@ -1,7 +1,10 @@
+mod broadcast;
+
 use super::{
-    Device, Discovery, GroupAdvertisement, GroupMode, HashMap, Identity, IpAddr, Ipv4Addr,
-    NearbyGroup, Result, SocketAddr, Station, Uuid, Wire, bail, timeout, validate_name,
+    Device, Discovery, GroupAdvertisement, GroupMode, GroupState, HashMap, Identity, IpAddr,
+    Ipv4Addr, NearbyGroup, Result, SocketAddr, Station, Uuid, Wire, bail, timeout, validate_name,
 };
+pub(super) use broadcast::is_lan_address;
 use futures_util::{StreamExt, stream};
 use mdns_sd::{ResolvedService, ServiceEvent, ServiceInfo};
 use std::{sync::Arc, time::Duration};
@@ -9,8 +12,17 @@ use std::{sync::Arc, time::Duration};
 const DEVICES: &str = "_ayclip._tcp.local.";
 const GROUPS: &str = "_ayclipgrp._tcp.local.";
 
+impl GroupState {
+    fn advertises(&self, local_device: &str) -> bool {
+        !self.leaving && self.journal.leader() == local_device && self.admission.open
+    }
+}
+
 impl Station {
     pub(super) fn start_discovery(self: &Arc<Self>) {
+        if let Some(port) = self.discovery_port {
+            self.start_broadcast_discovery(port);
+        }
         let Some(mdns) = &self.mdns else {
             return;
         };
@@ -46,38 +58,60 @@ impl Station {
                 }
             });
         }
-        if let Ok(events) = mdns.browse(GROUPS) {
-            self.local.lock().unwrap().discovery_active = true;
-            let station = self.clone();
-            tokio::spawn(async move {
-                let local_id = station.saved.lock().unwrap().identity.device.id.clone();
-                while let Ok(event) = events.recv_async().await {
-                    match event {
-                        ServiceEvent::ServiceResolved(info) => {
-                            if let Some(group) = nearby_group(&info)
-                                && group.device.id != local_id
-                            {
-                                station
-                                    .local
-                                    .lock()
-                                    .unwrap()
-                                    .nearby_groups
-                                    .insert(info.get_fullname().to_owned(), group);
-                            }
-                        }
-                        ServiceEvent::ServiceRemoved(_, fullname) => {
-                            station
-                                .local
-                                .lock()
-                                .unwrap()
-                                .nearby_groups
-                                .remove(&fullname);
-                        }
-                        _ => {}
-                    }
+        self.browse_nearby_groups();
+    }
+
+    pub async fn rescan_nearby(self: &Arc<Self>) {
+        self.browse_nearby_groups();
+        self.scan_broadcast().await;
+    }
+
+    fn browse_nearby_groups(self: &Arc<Self>) {
+        let Some(mdns) = &self.mdns else {
+            return;
+        };
+        let (events, round) = {
+            let mut local = self.local.lock().unwrap();
+            if local.discovery_active && mdns.stop_browse(GROUPS).is_err() {
+                return;
+            }
+            local.discovery_round += 1;
+            local.nearby_groups.clear();
+            let events = mdns.browse(GROUPS);
+            local.discovery_active = events.is_ok();
+            (events, local.discovery_round)
+        };
+        let Ok(events) = events else { return };
+        let station = self.clone();
+        tokio::spawn(async move {
+            let local_id = station.saved.lock().unwrap().identity.device.id.clone();
+            while let Ok(event) = events.recv_async().await {
+                let mut local = station.local.lock().unwrap();
+                if local.discovery_round != round {
+                    return;
                 }
-            });
-        }
+                match event {
+                    ServiceEvent::ServiceResolved(info) => {
+                        if let Some(group) = nearby_group(&info)
+                            && group.device.id != local_id
+                        {
+                            local
+                                .nearby_groups
+                                .insert(info.get_fullname().to_owned(), group);
+                        }
+                    }
+                    ServiceEvent::ServiceRemoved(_, fullname) => {
+                        local.nearby_groups.remove(&fullname);
+                    }
+                    _ => {}
+                }
+            }
+            let mut local = station.local.lock().unwrap();
+            if local.discovery_round == round {
+                local.discovery_active = false;
+                local.nearby_groups.clear();
+            }
+        });
     }
 
     pub(super) fn update_advertisements(&self) {
@@ -108,9 +142,10 @@ impl Station {
             local.advertised_device_name = Some(identity.name.clone());
         }
         let is_open = |id: &Uuid| {
-            saved.groups.get(id).is_some_and(|state| {
-                !state.leaving && state.journal.leader() == identity.id && state.admission.open
-            })
+            saved
+                .groups
+                .get(id)
+                .is_some_and(|state| state.advertises(&identity.id))
         };
         local
             .advertisements

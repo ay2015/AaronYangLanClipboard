@@ -1,6 +1,7 @@
 use super::{
-    Admission, Device, FILE_TRANSFER_LIFETIME, GroupMode, Journal, Publication, RPC_LIFETIME,
-    Result, SocketAddr, Staged, Station, Uuid, Wire, clipboard::transfer_lifetime, now, timeout,
+    Admission, Device, FILE_TRANSFER_LIFETIME, GroupMode, Journal, NearbyGroup, Publication,
+    RPC_LIFETIME, Result, SocketAddr, Staged, Station, Uuid, Wire, clipboard::transfer_lifetime,
+    now, timeout,
 };
 use crate::payload::{Item, ItemKind, MAX_FILE_BYTES};
 use anyhow::{Context, bail, ensure};
@@ -26,6 +27,7 @@ pub(super) enum JoinTarget {
 
 #[derive(Deserialize, Serialize)]
 pub(super) enum Request {
+    DiscoverGroups,
     Join {
         target: JoinTarget,
         code: String,
@@ -85,6 +87,9 @@ pub(super) enum Outcome {
 #[derive(Deserialize, Serialize)]
 pub(super) enum Reply {
     Ok,
+    DiscoveredGroups {
+        groups: Vec<NearbyGroup>,
+    },
     Joined {
         journal: Journal,
         #[serde(default)]
@@ -208,6 +213,15 @@ impl Station {
         request: Request,
     ) -> Result<Option<Reply>> {
         let response = match request {
+            Request::DiscoverGroups => {
+                ensure!(
+                    self.discovery_port.is_some() && super::discovery::is_lan_address(address.ip()),
+                    "只在本地网络发现剪贴组"
+                );
+                Reply::DiscoveredGroups {
+                    groups: self.open_groups(),
+                }
+            }
             Request::Join {
                 target,
                 code,

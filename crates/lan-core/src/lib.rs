@@ -6,8 +6,8 @@ mod wire;
 pub use group::Device;
 pub use payload::{Item, ItemKind, MAX_IMAGE_BYTES, Store};
 pub use station::{
-    Admission, Discovery, GroupMode, GroupSummary, GroupView, HandoffRequest, NearbyGroup, Notice,
-    Snapshot, Station,
+    Admission, Discovery, GroupMode, GroupSummary, GroupView, HandoffRequest, HistoryDeletion,
+    HistoryEntry, NearbyGroup, Notice, Snapshot, Station,
 };
 
 use anyhow::Result;

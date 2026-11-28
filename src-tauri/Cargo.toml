@@ -1,8 +1,13 @@
 [package]
 name = "aaron-yang-lan-clipboard"
-version = "0.3.6"
+version = "0.4.3"
 edition = "2024"
+license = "MIT"
 publish = false
+
+[lib]
+name = "aaron_yang_lan_clipboard_lib"
+crate-type = ["rlib", "cdylib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -10,18 +15,25 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 anyhow = "1"
 ay-lan-clipboard-core = { path = "../crates/lan-core" }
-clipboard-rs = "0.3.5"
-hostname = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["image-png"] }
+tokio = { version = "1", features = ["fs", "sync", "time"] }
+uuid = "1"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+clipboard-rs = "0.3.5"
+hostname = "0.4"
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
-tokio = { version = "1", features = ["sync", "time"] }
 url = "2"
-uuid = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
+tempfile = "3"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 enigo = { version = "0.6.1", default-features = false, features = ["x11rb"] }

@@ -176,17 +176,15 @@ impl Station {
     }
 
     pub async fn fetch(&self, id: Uuid) -> Result<Item> {
+        let _receipts = self.receipts.lock().await;
         ensure!(self.active_id() == Some(id), "请先切换到要取用的小组");
         self.refresh_group(id).await;
         let saved = self.read();
         let state = Self::joined_group(&saved, id)?;
         let journal = &state.journal;
-        let item = if journal.leader() == saved.identity.device.id {
-            state
-                .latest
-                .as_ref()
-                .map(|shared| shared.item.clone())
-                .context("当前小组还没有共享内容")?
+        let is_local_leader = journal.leader() == saved.identity.device.id;
+        let publication = if is_local_leader {
+            state.latest.clone().context("当前小组还没有共享内容")?
         } else {
             let leader = journal
                 .device(journal.leader())
@@ -209,10 +207,13 @@ impl Station {
             )
             .await
             .context("获取剪贴板内容超时，请重试")??;
-            self.remember_local_copy(id, &item, publisher.unwrap_or_else(|| leader.id.clone()))?;
-            item
+            Publication {
+                item,
+                publisher: publisher.or_else(|| Some(leader.id.clone())),
+            }
         };
-        ensure!(self.active_id() == Some(id), "当前小组已切换，请重新取用");
+        let item = publication.item.clone();
+        self.record_receipt(id, publication, !is_local_leader)?;
         Ok(item)
     }
 

@@ -1,21 +1,26 @@
 import { useState } from "react"
 import { ArrowRight, BookOpen } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { helpCategories, type HelpAction } from "@/lib/help"
+import { androidHelp, helpCategories, type HelpAction } from "@/lib/help"
 import { cn } from "@/lib/utils"
 
-export function HelpCenter({ onAction, deviceReady }: {
+export function HelpCenter({ onAction, deviceReady, android }: {
   onAction: (action: HelpAction) => void
   deviceReady: boolean
+  android: boolean
 }) {
-  const [topic, setTopic] = useState(helpCategories[0].topics[0])
+  const [topic, setTopic] = useState(android ? androidHelp : helpCategories[0].topics[0])
+  const categories = android ? helpCategories.map((category, index) => ({
+    ...category,
+    topics: index === 0 ? [androidHelp, ...category.topics.filter((entry) => entry.id !== "shortcuts")] : category.topics,
+  })) : helpCategories
   const SectionList = topic.ordered ? "ol" : "ul"
   const action = topic.action
 
   return (
     <div className="grid items-start gap-4 md:grid-cols-[minmax(10.75rem,1fr)_minmax(0,3fr)] md:gap-5">
       <nav aria-label="帮助目录" className="min-w-0 space-y-4 rounded-xl border bg-card p-3 shadow-xs md:sticky md:top-6">
-        {helpCategories.map((category) => (
+        {categories.map((category) => (
           <section key={category.title}>
             <h2 className="px-2.5 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground">{category.title}</h2>
             <ul className="flex flex-wrap gap-1 md:flex-col">

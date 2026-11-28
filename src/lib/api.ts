@@ -29,6 +29,28 @@ export interface Item {
   parts: { name: string; bytes: number; folder?: boolean }[]
 }
 
+export interface HistoryEntry {
+  id: string
+  groupId: string
+  groupName: string
+  publisher: string
+  receivedAt: number
+  item: Item
+}
+
+export interface HistoryDeletion {
+  removed: number
+  retainedCopies: number
+  pendingCleanup: boolean
+}
+
+export function formatBytes(bytes: number) {
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + " GiB"
+  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB"
+  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB"
+  return bytes + " B"
+}
+
 export interface Group {
   id: string
   name: string
@@ -89,7 +111,9 @@ export interface Workspace {
   handingOff: boolean
   discoveryActive: boolean
   notice: { id: string; message: string } | null
-  shortcuts: ShortcutStatus
+  shortcuts?: ShortcutStatus
+  addresses?: string[]
+  localIps: string[]
 }
 
 export interface QuickMenu {
@@ -118,5 +142,5 @@ export function displayKey(shortcut: string, mac: boolean) {
 }
 
 export function platformName(platform: string) {
-  return ({ windows: "Windows", macos: "macOS", linux: "Linux" })[platform] ?? platform
+  return ({ windows: "Windows", macos: "macOS", linux: "Linux", android: "Android" })[platform] ?? platform
 }

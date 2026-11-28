@@ -12,6 +12,125 @@ async fn station(root: &tempfile::TempDir, name: &str) -> Arc<Station> {
         .unwrap()
 }
 
+#[test]
+fn received_history_survives_restart_and_selected_deletion() {
+    use std::fs;
+
+    let root = tempfile::tempdir().unwrap();
+    let runtime = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let (apk_id, apk_path, text_id) = runtime().block_on(async {
+        let sender = station(&root, "Computer").await;
+        let receiver = station(&root, "Android").await;
+        let group = sender
+            .create_group("History".into(), String::new(), GroupMode::Free)
+            .await
+            .unwrap();
+        join(&sender, &receiver, "History", "").await;
+
+        let file = root.path().join("sample.apk");
+        fs::write(&file, b"APK test file").unwrap();
+        for item in [
+            sender.store().files(vec![file]).await.unwrap(),
+            sender.store().image(vec![13; 80], 20, 20).await.unwrap(),
+            sender.store().text("Keep this text".into()).await.unwrap(),
+        ] {
+            sender.publish(group, item.clone()).await.unwrap();
+            assert_eq!(receiver.fetch(group).await.unwrap(), item);
+            assert_eq!(receiver.fetch(group).await.unwrap(), item);
+        }
+        let history = receiver.history();
+        assert_eq!(history.len(), 3);
+        assert!(history.iter().all(|entry| entry.publisher == "Computer"
+            && entry.group_name == "History"
+            && entry.received_at > 0));
+        assert_eq!(history[1].item.kind, ItemKind::Image);
+        let apk = &history[2];
+        let path = receiver.store().part_path(&apk.item, 0).unwrap();
+        assert_eq!(apk.item.parts[0].name, "sample.apk");
+        assert_eq!(apk.item.parts[0].bytes, 13);
+        assert_eq!(fs::read(&path).unwrap(), b"APK test file");
+        (apk.id, path, history[0].id)
+    });
+    runtime().block_on(async {
+        let receiver = station(&root, "Android").await;
+        assert_eq!(receiver.history().len(), 3);
+        let removed = receiver
+            .delete_history(vec![apk_id, apk_id, Uuid::new_v4()])
+            .await
+            .unwrap();
+        assert_eq!(removed.removed, 1);
+        assert!(!removed.pending_cleanup);
+        assert!(!apk_path.exists());
+        assert_eq!(
+            receiver.history_content(text_id).await.unwrap().kind,
+            ItemKind::Text
+        );
+        assert!(receiver.history_content(apk_id).await.is_err());
+    });
+    runtime().block_on(async {
+        let receiver = station(&root, "Android").await;
+        let remaining = receiver.history();
+        assert_eq!(remaining.len(), 2);
+        let paths: Vec<_> = remaining
+            .iter()
+            .map(|entry| receiver.store().part_path(&entry.item, 0).unwrap())
+            .collect();
+        let cleared = receiver.clear_history().await.unwrap();
+        assert_eq!(cleared.removed, 2);
+        assert_eq!(cleared.retained_copies, 0);
+        assert!(!cleared.pending_cleanup);
+        assert!(receiver.history().is_empty());
+        assert!(paths.iter().all(|path| !path.exists()));
+    });
+    runtime().block_on(async {
+        assert!(station(&root, "Android").await.history().is_empty());
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_the_latest_received_file_clears_its_local_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let sender = station(&root, "Computer").await;
+    let receiver = station(&root, "Android").await;
+    let group = sender
+        .create_group("File deletion".into(), String::new(), GroupMode::Free)
+        .await
+        .unwrap();
+    join(&sender, &receiver, "File deletion", "").await;
+
+    let file = root.path().join("latest.apk");
+    std::fs::write(&file, b"latest download").unwrap();
+    let item = sender.store().files(vec![file]).await.unwrap();
+    sender.publish(group, item.clone()).await.unwrap();
+    sender.fetch(group).await.unwrap();
+    receiver.fetch(group).await.unwrap();
+    let download = receiver.store().part_path(&item, 0).unwrap();
+    assert!(download.is_file());
+    assert_eq!(receiver.local_clipboard(group).await.unwrap(), item);
+
+    let result = receiver
+        .delete_history(vec![receiver.history()[0].id])
+        .await
+        .unwrap();
+    assert_eq!(result.removed, 1);
+    assert_eq!(result.retained_copies, 0);
+    assert!(!result.pending_cleanup);
+    assert!(!download.exists());
+    assert!(receiver.local_clipboard(group).await.is_err());
+
+    let cleared = sender.clear_history().await.unwrap();
+    assert_eq!(cleared.removed, 1);
+    assert_eq!(cleared.retained_copies, 1);
+    assert!(sender.history().is_empty());
+    assert_eq!(receiver.fetch(group).await.unwrap(), item);
+    assert_eq!(std::fs::read(download).unwrap(), b"latest download");
+}
+
 fn address(station: &Station) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, station.port()))
 }

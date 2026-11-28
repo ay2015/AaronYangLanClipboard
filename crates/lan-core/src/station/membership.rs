@@ -37,8 +37,7 @@ impl Station {
             .local
             .lock()
             .unwrap()
-            .nearby_groups
-            .values()
+            .nearby_candidates()
             .find(|group| group.id == id && group.device.id == leader)
             .cloned()
             .context("这个小组已离线或暂停加入，请刷新附近小组")?;

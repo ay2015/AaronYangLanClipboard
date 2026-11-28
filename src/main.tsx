@@ -4,7 +4,7 @@ import { App } from "./App"
 import { suppressBrowserControls } from "./lib/browser-controls"
 import "./index.css"
 
-suppressBrowserControls()
+if (!/\bAndroid\b/.test(navigator.userAgent)) suppressBrowserControls()
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

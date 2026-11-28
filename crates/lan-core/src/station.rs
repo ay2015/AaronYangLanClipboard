@@ -1,6 +1,7 @@
 mod clipboard;
 mod discovery;
 mod handoff;
+mod history;
 mod membership;
 mod rpc;
 mod sync;
@@ -15,10 +16,11 @@ use crate::{
     write_config,
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use history::{HistoryDeletion, HistoryEntry};
 use mdns_sd::ServiceDaemon;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::AtomicU64},
@@ -86,6 +88,8 @@ struct Saved {
     groups: BTreeMap<Uuid, GroupState>,
     active: Option<Uuid>,
     auto_handoff: bool,
+    #[serde(default, skip_serializing_if = "history::is_empty")]
+    history: Arc<Vec<HistoryEntry>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -198,6 +202,7 @@ impl From<StoredConfig> for Saved {
                     groups,
                     active,
                     auto_handoff: legacy.auto_handoff,
+                    history: Arc::default(),
                 }
             }
         }
@@ -239,7 +244,7 @@ struct Remote {
     supports_folders: bool,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Discovery {
     pub id: String,
@@ -247,7 +252,7 @@ pub struct Discovery {
     pub addresses: Vec<SocketAddr>,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NearbyGroup {
     pub id: Uuid,
@@ -290,13 +295,23 @@ struct GroupAdvertisement {
 struct Local {
     discovered: HashMap<String, Discovery>,
     nearby_groups: HashMap<String, NearbyGroup>,
+    broadcast_groups: Vec<NearbyGroup>,
     advertised_device_name: Option<String>,
     advertisements: BTreeMap<Uuid, GroupAdvertisement>,
     contacts: HashMap<String, SocketAddr>,
     groups: HashMap<Uuid, GroupLocal>,
     notice: Option<Notice>,
     discovery_active: bool,
+    discovery_round: u64,
     failed_joins: HashMap<(Uuid, IpAddr), (Instant, u8)>,
+}
+
+impl Local {
+    fn nearby_candidates(&self) -> impl Iterator<Item = &NearbyGroup> {
+        self.broadcast_groups
+            .iter()
+            .chain(self.nearby_groups.values())
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -372,10 +387,13 @@ pub struct Station {
     saved: Mutex<Saved>,
     local: Mutex<Local>,
     sync: AsyncMutex<()>,
+    receipts: AsyncMutex<()>,
     store: Store,
     publish_sequence: AtomicU64,
     port: u16,
     mdns: Option<ServiceDaemon>,
+    discovery_port: Option<u16>,
+    broadcast_scan: AsyncMutex<()>,
 }
 
 impl Station {
@@ -402,6 +420,7 @@ impl Station {
                     groups: BTreeMap::new(),
                     active: None,
                     auto_handoff: false,
+                    history: Arc::default(),
                 },
                 true,
             ),
@@ -429,6 +448,7 @@ impl Station {
             saved: Mutex::new(saved),
             local: Mutex::new(Local::default()),
             sync: AsyncMutex::new(()),
+            receipts: AsyncMutex::new(()),
             store: Store::open(path.join("items")).await?,
             publish_sequence: AtomicU64::new(1),
             port: listener.local_addr()?.port(),
@@ -437,6 +457,8 @@ impl Station {
             } else {
                 None
             },
+            discovery_port: (discover && port != 0).then_some(port),
+            broadcast_scan: AsyncMutex::new(()),
         });
         station.start_discovery();
         station.listen(listener);
@@ -446,6 +468,11 @@ impl Station {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub fn addresses(&self) -> Vec<SocketAddr> {
+        self.local_device(&self.saved.lock().unwrap().identity)
+            .addresses
     }
 
     pub fn store(&self) -> &Store {
@@ -515,10 +542,14 @@ impl Station {
             })
             .collect();
         groups.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        let mut seen_groups = HashSet::new();
         let mut nearby_groups: Vec<_> = local
-            .nearby_groups
-            .values()
-            .filter(|group| group.device.id != identity.id && !saved.groups.contains_key(&group.id))
+            .nearby_candidates()
+            .filter(|group| {
+                group.device.id != identity.id
+                    && !saved.groups.contains_key(&group.id)
+                    && seen_groups.insert((group.id, group.device.id.as_str()))
+            })
             .cloned()
             .collect();
         nearby_groups.sort_by(|a, b| a.name.cmp(&b.name).then(a.device.name.cmp(&b.device.name)));
@@ -593,7 +624,7 @@ impl Station {
                 .map(|device| Self::view_device(device, identity, &local, true).name),
             main_online,
             handing_off: state.is_some_and(|state| state.delivery.is_some()),
-            discovery_active: local.discovery_active,
+            discovery_active: local.discovery_active || self.discovery_port.is_some(),
             notice: local.notice.clone(),
         }
     }
@@ -711,21 +742,7 @@ impl Station {
             let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
             loop {
                 tick.tick().await;
-                let protected: Vec<_> = station
-                    .saved
-                    .lock()
-                    .unwrap()
-                    .groups
-                    .values()
-                    .flat_map(|state| {
-                        state
-                            .latest
-                            .iter()
-                            .chain(state.local_copy.iter())
-                            .chain(state.staged.as_ref().and_then(|stage| stage.item.as_ref()))
-                    })
-                    .map(|publication| publication.item.id)
-                    .collect();
+                let protected = station.saved.lock().unwrap().protected_items();
                 let _ = station.store.prune(&protected).await;
             }
         });

@@ -1,4 +1,4 @@
-export type HelpAction = "clipboard" | "devices" | "shortcuts" | "device-name"
+export type HelpAction = "clipboard" | "devices" | "history" | "shortcuts" | "device-name"
 
 interface HelpTopic {
   id: string
@@ -7,6 +7,18 @@ interface HelpTopic {
   ordered?: boolean
   sections: { title: string; text: string }[]
   action?: { target: HelpAction; label: string }
+}
+
+export const androidHelp: HelpTopic = {
+  id: "android",
+  title: "在 Android 收发",
+  summary: "让手机和电脑加入同一个剪贴组。工作台显示当前组和最新共享内容。",
+  sections: [
+    { title: "从电脑取用", text: "电脑发布后，在手机工作台点「局域网粘贴」。文字和图片可在接受对应内容的应用里粘贴，图片也可以从历史里分享。" },
+    { title: "安装或保存文件", text: "从历史打开收到的 APK，点「安装 APK」进入 Android 安装确认。其他文件可以点「保存」，并选择保存位置。" },
+    { title: "从手机发送", text: "在其他应用复制后，回到工作台点「局域网复制」。也可以点「选择文件发送」，从系统文件选择器选择图片或文件。" },
+  ],
+  action: { target: "clipboard", label: "打开工作台" },
 }
 
 export const helpCategories: { title: string; topics: HelpTopic[] }[] = [
@@ -57,6 +69,16 @@ export const helpCategories: { title: string; topics: HelpTopic[] }[] = [
           },
         ],
         action: { target: "clipboard", label: "打开工作台" },
+      },
+      {
+        id: "history",
+        title: "管理收取历史",
+        summary: "每次取用会在本机保留内容及来源。重复取用同一份共享内容会合并为一条记录。",
+        sections: [
+          { title: "按日期查找", text: "到「历史」选择文本、图片或文件。用日期按钮筛选最近的记录，或输入开始和结束日期。" },
+          { title: "删除接收内容", text: "点记录右侧的「删除」，即可清理该条记录及本机接收副本。批量清理时，点「管理」勾选记录。点「清空历史」可清理所有类型和日期的记录。" },
+        ],
+        action: { target: "history", label: "打开历史" },
       },
       {
         id: "groups",

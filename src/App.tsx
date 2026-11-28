@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import {
   AlertCircle, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BookOpen, Check, ClipboardList,
-  Info, Keyboard, LoaderCircle, Network, Pencil, Radio, RefreshCw, X,
+  History, Info, Keyboard, LoaderCircle, Network, Pencil, Radio, RefreshCw, X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,9 +11,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ShortcutEditor } from "@/components/shortcut-editor"
-import { ClipboardPanel, DeviceIcon, SetupPanel } from "@/components/workspace-panels"
+import { ClipboardPanel, DeviceIcon, DeviceIp, SetupPanel } from "@/components/workspace-panels"
 import { GroupModeChoices, GroupPanel, MyGroups, NearbyGroups } from "@/components/group-panels"
 import { HelpCenter } from "@/components/help-center"
+import { HistoryPanel } from "@/components/history-panel"
 import { WindowTitleBar } from "@/components/window-title-bar"
 import { groupModes, platformName, type Device, type Feedback, type Group, type GroupMode, type GroupSummary, type NearbyGroup, type QuickMenu, type Workspace } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -22,6 +23,7 @@ const icon = new URL("../src-tauri/icons/128x128.png", import.meta.url).href
 const tabs = [
   { key: "clipboard", label: "工作台", icon: ClipboardList, title: "共享剪贴板", help: "发布或取用当前小组的文本、图片、文件和文件夹。" },
   { key: "devices", label: "剪贴组", icon: Network, title: "设备与剪贴组", help: "可加入多个小组，快捷键只对当前小组生效。" },
+  { key: "history", label: "历史", icon: History, title: "收取历史", help: "按内容或接收日期查找已取用的记录。" },
   { key: "shortcuts", label: "快捷键", icon: Keyboard, title: "快捷键与手势", help: "设置本机的组合键和右键长按操作。" },
   { key: "help", label: "帮助", icon: BookOpen, title: "帮助中心", help: "按功能查阅操作指南和常见问题。" },
 ] as const
@@ -47,7 +49,9 @@ export function App() {
   const mutating = useRef(false)
   const generation = useRef(0)
   const nameDialogTrigger = useRef<HTMLElement | null>(null)
+  const content = useRef<HTMLDivElement>(null)
   const selectedTab = tabs.find((page) => page.key === tab)!
+  const android = data?.device.platform === "android" || /\bAndroid\b/.test(navigator.userAgent)
   const group = data?.group
   const quickTicket = dialog?.kind === "quick" && dialog.menu.groupId === group?.id ? dialog.menu.selection : null
   const notice = data?.notice?.id === dismissedNotice ? undefined : data?.notice
@@ -57,6 +61,10 @@ export function App() {
     setDismissedNotice(id)
     void invoke("dismiss_notice", { id }).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    content.current?.scrollTo(0, 0)
+  }, [tab])
 
   useEffect(() => {
     if (!isTauri()) {
@@ -172,9 +180,21 @@ export function App() {
     }, true)
   }
 
-  function clipboardAction(action: "publish_clipboard" | "take_clipboard" | "publish_selection" | "copy_local_clipboard", ticket?: string, inDialog = false) {
+  async function copyDeviceIp(ip: string) {
+    try {
+      await invoke("copy_device_ip", { ip })
+      completed("已复制 IP 地址")
+    } catch (error) {
+      setFeedback({ message: String(error), error: true })
+    }
+  }
+
+  function clipboardAction(action: "publish_clipboard" | "take_clipboard" | "publish_selection" | "copy_local_clipboard" | "publish_files", ticket?: string, inDialog = false) {
     void perform<string>(action, ticket ? { ticket } : undefined, (message) => {
       if (inDialog) closeDialog()
+      if (android && action === "take_clipboard" && (data?.latest?.kind === "files" || data?.latest?.kind === "folders")) {
+        selectTab("history")
+      }
       completed(message)
     }, inDialog)
   }
@@ -243,31 +263,39 @@ export function App() {
     ? data.handingOff ? "正在交接" : data.outgoing ? "等待交接" : data.mainOnline ? "当前小组在线"
       : group.mode === "free" ? "等待管理员设备上线" : "等待主设备上线"
     : "未选择小组"
+  const ipControl = data && <DeviceIp addresses={data.localIps ?? []} touch={android} disabled={busy} copy={(ip) => void copyDeviceIp(ip)} />
+
+  const navigation = tabs.filter(({ key }) => !android || key !== "shortcuts").map(({ key, label, icon: Icon }) => (
+    <button type="button" key={key} aria-current={tab === key ? "page" : undefined}
+      className={cn(
+        "flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-lg px-1 text-sm font-medium transition-colors",
+        android ? "flex-col gap-1 text-xs" : "flex-col gap-1 text-xs sm:flex-row sm:gap-2.5 sm:px-3 sm:text-sm lg:justify-start",
+        tab === key ? "bg-card text-primary shadow-xs" : "text-muted-foreground hover:bg-[#e5eaf4] hover:text-foreground",
+      )}
+      onClick={() => selectTab(key)}>
+      <Icon size={android ? 20 : 18} strokeWidth={1.8} className="shrink-0" aria-hidden />{label}
+    </button>
+  ))
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <WindowTitleBar icon={icon} onError={(error) => setFeedback({ message: `无法操作窗口。 ${String(error)}`, error: true })} />
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[230px_minmax(0,1fr)]">
-        <aside className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 border-b bg-[#eff2f8] px-4 pt-3 pb-3 sm:px-5 lg:sticky lg:top-0 lg:flex lg:h-[calc(100dvh-3rem)] lg:flex-col lg:items-stretch lg:border-r lg:border-b-0 lg:pt-5 lg:pb-5">
-          {data && <p className="text-xs font-medium text-muted-foreground lg:hidden">本机设备</p>}
-          <nav aria-label="主导航" className="col-span-2 row-start-2 mt-2 grid grid-cols-4 gap-1 lg:mt-0 lg:flex lg:flex-col lg:gap-1.5">
-            {tabs.map(({ key, label, icon: Icon }) => (
-              <button type="button" key={key} aria-current={tab === key ? "page" : undefined}
-                className={cn(
-                  "flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-lg px-1.5 text-sm font-medium transition-colors sm:gap-2.5 sm:px-3 lg:justify-start",
-                  tab === key ? "bg-card text-primary shadow-xs" : "text-muted-foreground hover:bg-[#e5eaf4] hover:text-foreground",
-                )}
-                onClick={() => selectTab(key)}>
-                <Icon size={18} strokeWidth={1.8} className="shrink-0" aria-hidden />{label}
-              </button>
-            ))}
+      {android ? (
+        <header className="flex shrink-0 items-center gap-2.5 border-b bg-[#eff2f8] px-4 py-2.5">
+          <img src={icon} alt="" className="size-8 shrink-0" />
+          <p className="truncate text-sm font-semibold">局域网剪贴板</p>
+        </header>
+      ) : <WindowTitleBar icon={icon} onError={(error) => setFeedback({ message: `无法操作窗口。 ${String(error)}`, error: true })} />}
+      <div ref={content} className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", !android && "lg:grid lg:grid-cols-[230px_minmax(0,1fr)]")}>
+        {!android && <aside className="flex flex-col border-b bg-[#eff2f8] px-4 py-3 sm:px-5 lg:sticky lg:top-0 lg:h-[calc(100dvh-3rem)] lg:border-r lg:border-b-0 lg:py-5">
+          <nav aria-label="主导航" className="order-1 mt-2 grid grid-cols-5 gap-1 lg:order-0 lg:mt-0 lg:flex lg:flex-col lg:gap-1.5">
+            {navigation}
           </nav>
           {data && (
-            <div className="col-start-2 row-start-1 min-w-0 lg:mt-auto lg:border-t lg:pt-3">
+            <div className="flex min-w-0 items-center justify-between gap-2 lg:mt-auto lg:flex-col lg:items-stretch lg:gap-0 lg:border-t lg:pt-3">
               <button type="button" aria-haspopup="dialog" aria-label={`编辑设备名称，当前名称 ${data.device.name}`}
                 title={`编辑设备名称 · ${data.device.name}`} disabled={busy}
                 onClick={() => openDialog({ kind: "device-name" })}
-                className="group flex min-h-11 max-w-32 items-center gap-1.5 rounded-lg px-2 text-left hover:bg-[#e5eaf4] focus-visible:outline-primary sm:max-w-56 lg:min-h-13 lg:w-full lg:max-w-none lg:gap-2.5 lg:px-1.5">
+                className="group order-1 flex min-h-11 min-w-0 max-w-32 items-center gap-1.5 rounded-lg px-2 text-left hover:bg-[#e5eaf4] focus-visible:outline-primary sm:max-w-56 lg:order-0 lg:min-h-13 lg:w-full lg:max-w-none lg:gap-2.5 lg:px-1.5">
                 <DeviceIcon local className="hidden size-9 bg-card lg:grid" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-semibold">{data.device.name}</span>
@@ -275,9 +303,10 @@ export function App() {
                 </span>
                 <Pencil size={15} className="shrink-0 text-muted-foreground group-hover:text-primary" aria-hidden />
               </button>
+              {ipControl}
             </div>
           )}
-        </aside>
+        </aside>}
 
         <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6 sm:px-7 lg:px-8 lg:py-8">
           <header className="mb-6 flex flex-wrap items-start justify-between gap-3 sm:gap-4">
@@ -285,14 +314,14 @@ export function App() {
               <h1 className="text-[29px] leading-tight font-semibold tracking-tight">{selectedTab.title}</h1>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{selectedTab.help}</p>
             </div>
-            {data && tab !== "help" && (
+            {data && tab !== "help" && tab !== "history" && (
               <div className="flex items-center gap-2">
                 <Badge variant="outline" className="h-8 rounded-full bg-card px-3 font-medium text-muted-foreground">
                   <span className={cn("size-1.5 rounded-full", data.mainOnline ? "bg-emerald-600" : "bg-slate-400")} />{status}
                 </Badge>
                 {tab === "devices" && (
-                  <Button variant="outline" size="icon" className="size-11" title="刷新小组状态" aria-label="刷新小组状态"
-                    disabled={busy} onClick={() => void perform("refresh_devices")}><RefreshCw /></Button>
+                  <Button variant="outline" size="icon" className="size-11" title="刷新附近剪贴组" aria-label="刷新附近剪贴组"
+                    disabled={busy} onClick={() => void perform("refresh_devices")}><RefreshCw aria-hidden /></Button>
                 )}
               </div>
             )}
@@ -327,7 +356,8 @@ export function App() {
                     </span>
                     <span className="shrink-0 text-primary">管理小组</span>
                   </button>
-                  <ClipboardPanel data={data} busy={busy} publish={() => clipboardAction("publish_clipboard")}
+                  <ClipboardPanel data={data} busy={busy} android={android} publish={() => clipboardAction("publish_clipboard")}
+                    pickFiles={() => clipboardAction("publish_files")}
                     take={() => clipboardAction(data.latestIsLocal ? "copy_local_clipboard" : "take_clipboard")} />
                 </>
               ) : (
@@ -354,13 +384,23 @@ export function App() {
                 )}
               </div>
             )}
-            {data && tab === "shortcuts" && (
+            {tab === "devices" && group?.admission?.open && !!data?.addresses?.length && (
+              <section className="rounded-xl border bg-card px-4 py-3">
+                <h2 className="text-sm font-semibold">按地址加入本组</h2>
+                <p className="mt-1 text-xs text-muted-foreground">在另一台设备选「按地址加入」，填写「{group.name}」和同一网络的地址。</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {data.addresses.map((address) => <code className="rounded bg-muted px-2 py-1 text-xs select-all" key={address}>{address}</code>)}
+                </div>
+              </section>
+            )}
+            {tab === "history" && <HistoryPanel android={android} feedback={setFeedback} />}
+            {data?.shortcuts && tab === "shortcuts" && (
               <ShortcutEditor status={data.shortcuts} mac={data.device.platform === "macos"} busy={busy}
                 save={(copy, paste) => perform("save_shortcuts", { copy, paste }, () => completed("已保存快捷键"))}
                 saveGesture={(enabled, holdMs) => perform("save_gesture", { enabled, holdMs }, () => completed("已保存右键长按设置"))} />
             )}
             {tab === "help" && (
-              <HelpCenter deviceReady={Boolean(data) && !busy} onAction={(action) => {
+              <HelpCenter android={android} deviceReady={Boolean(data) && !busy} onAction={(action) => {
                 if (action === "device-name") openDialog({ kind: "device-name" })
                 else selectTab(action)
               }} />
@@ -369,8 +409,19 @@ export function App() {
         </main>
       </div>
 
+      {android && <footer className="shrink-0 border-t bg-[#eff2f8]">
+        {data && <div className="flex items-center justify-between gap-2 px-3">
+          {ipControl}
+          <Button variant="ghost" size="sm" aria-label="编辑设备名称" className="h-11 min-w-0 max-w-40 shrink text-muted-foreground"
+            disabled={busy} onClick={() => openDialog({ kind: "device-name" })}><span className="truncate">{data.device.name}</span><Pencil /></Button>
+        </div>}
+        <nav aria-label="主导航" className="grid grid-cols-4 gap-1 px-2 py-1.5">
+          {navigation}
+        </nav>
+      </footer>}
       {(notice || feedback) && (
-        <div className="pointer-events-none fixed right-4 bottom-4 left-4 z-40 mx-auto grid max-w-md gap-2 sm:right-6 sm:left-auto">
+        <div className={cn("pointer-events-none fixed right-4 left-4 z-40 mx-auto grid max-w-md gap-2 sm:right-6 sm:left-auto",
+          android ? "bottom-28" : "bottom-4")}>
           {notice && (
             <Banner info dismissLabel="关闭小组通知" dismiss={() => dismissNotice(notice.id)}>{notice.message}</Banner>
           )}

@@ -537,6 +537,8 @@ async fn discovers_open_groups_over_mdns_and_withdraws_them_when_closed() {
         .unwrap();
     }
     wait_for(&observer, id, Some((&original_name, "发现测试主机", false))).await;
+    observer.rescan_nearby().await;
+    wait_for(&observer, id, Some((&original_name, "发现测试主机", false))).await;
     main.set_device_name(Some("教室主机".into())).unwrap();
     wait_for(&observer, id, Some((&original_name, "教室主机", false))).await;
     main.rename_group(id, "教室剪贴组".into()).await.unwrap();

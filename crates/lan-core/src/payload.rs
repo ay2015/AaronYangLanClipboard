@@ -404,7 +404,15 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn prune(&self, protected: &[Uuid]) -> Result<()> {
+    pub(crate) async fn remove(&self, id: Uuid) -> Result<()> {
+        match fs::remove_dir_all(self.directory.join(id.to_string())).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(crate) async fn prune(&self, protected: &std::collections::HashSet<Uuid>) -> Result<()> {
         let mut children = fs::read_dir(&self.directory).await?;
         while let Some(entry) = children.next_entry().await? {
             let id = Uuid::parse_str(&entry.file_name().to_string_lossy()).ok();

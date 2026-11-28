@@ -1,8 +1,9 @@
-import { ArrowDownToLine, ArrowUpFromLine, Clipboard, File, Folder, Image, Laptop, Monitor, Plus, Radio, Text } from "lucide-react"
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Clipboard, Copy, File, Folder, FolderOpen, Image, Laptop, Monitor, Plus, Radio, Text } from "lucide-react"
+import { Popover } from "radix-ui"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Keys } from "@/components/shortcut-editor"
-import { type Item, type Workspace } from "@/lib/api"
+import { formatBytes, type Item, type Workspace } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const contentTypes = {
@@ -18,6 +19,50 @@ export function DeviceIcon({ className, local = false }: { className?: string; l
     <span className={cn("grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground", className)}>
       <Icon size={19} strokeWidth={1.8} aria-hidden />
     </span>
+  )
+}
+
+export function DeviceIp({ addresses, touch, disabled, copy }: {
+  addresses: string[]
+  touch: boolean
+  disabled: boolean
+  copy: (ip: string) => void
+}) {
+  const [ip, ...others] = addresses
+  if (!ip) return <span className="px-1.5 text-xs text-muted-foreground">未获取到局域网 IP</span>
+
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <Button type="button" variant="ghost" size="xs" title="复制本机 IP" aria-label={`复制本机 IP ${ip}`}
+        className={cn("group justify-start text-muted-foreground", touch ? "h-11" : "h-8")}
+        disabled={disabled} onClick={() => copy(ip)}>
+        <span aria-hidden>IP</span>
+        <span className="font-mono text-foreground group-hover:text-primary">{ip}</span>
+        <Copy aria-hidden />
+      </Button>
+      {others.length > 0 && (
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <Button type="button" variant="ghost" size="icon-xs" title="其他本机 IP" aria-label="其他本机 IP"
+              className={cn("text-muted-foreground", touch ? "h-11 w-9" : "h-8")} disabled={disabled}>
+              <ChevronDown aria-hidden />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content side="top" align="end" sideOffset={6} collisionPadding={8} aria-label="其他本机 IP"
+              className="z-50 grid max-h-56 min-w-40 gap-0.5 overflow-y-auto rounded-lg border bg-card p-1 shadow-lg">
+              {others.map((address) => (
+                <Popover.Close asChild key={address}>
+                  <Button type="button" variant="ghost" size="sm" aria-label={`复制本机 IP ${address}`}
+                    className={cn("w-full justify-between font-mono", touch && "h-11")}
+                    disabled={disabled} onClick={() => copy(address)}>{address}<Copy aria-hidden /></Button>
+                </Popover.Close>
+              ))}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+    </div>
   )
 }
 
@@ -48,18 +93,20 @@ export function SetupPanel({ busy, hasGroups, create, groups }: {
   )
 }
 
-export function ClipboardPanel({ data, busy, publish, take }: {
+export function ClipboardPanel({ data, busy, android, publish, take, pickFiles }: {
   data: Workspace
   busy: boolean
+  android: boolean
   publish: () => void
   take: () => void
+  pickFiles: () => void
 }) {
   const latest = data.latest
-  const prefs = data.shortcuts.preferences
+  const shortcuts = data.shortcuts
   const mac = data.device.platform === "macos"
   const ready = data.mainOnline && !data.handingOff
   return (
-    <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
+    <section className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
         <h2 className="flex items-center gap-2.5 font-semibold">
           <Clipboard size={19} className="text-primary" /> {data.latestIsLocal ? "本地剪贴板副本" : "最新共享内容"}
@@ -77,30 +124,27 @@ export function ClipboardPanel({ data, busy, publish, take }: {
           </div>
         </div>
       )}
-      <div className="flex flex-wrap items-start justify-between gap-3 border-t bg-[#fafbfe] px-5 py-4">
+      <div className={cn("flex flex-wrap items-start justify-between gap-3 bg-[#fafbfe] px-5 py-4", android ? "order-first border-b" : "border-t")}>
         {data.canPublish && (
-          <div className="space-y-2">
-            <Button disabled={busy || !ready} onClick={publish} className="min-h-11"><ArrowUpFromLine /> 发布当前剪贴板</Button>
-            {data.shortcuts.copyRegistered && <div><Keys shortcut={prefs.copyKey} mac={mac} /></div>}
+          <div className={cn("space-y-2", android && "flex-1")}>
+            <Button disabled={busy || !ready} onClick={publish} variant={android ? "outline" : "default"}
+              className={cn("min-h-11", android && "w-full")}><ArrowUpFromLine /> {android ? "局域网复制" : "发布当前剪贴板"}</Button>
+            {shortcuts?.copyRegistered && <div><Keys shortcut={shortcuts.preferences.copyKey} mac={mac} /></div>}
           </div>
         )}
-        <div className="space-y-2">
+        <div className={cn("space-y-2", android && "flex-1")}>
           <Button disabled={busy || !latest || data.handingOff || (!data.latestIsLocal && !data.mainOnline)} onClick={take}
-            variant={data.canPublish ? "outline" : "default"} className="min-h-11">
-            <ArrowDownToLine /> {data.latestIsLocal ? "复制本地副本" : "取到本机剪贴板"}
+            variant={data.canPublish && !android ? "outline" : "default"} className={cn("min-h-11", android && "w-full")}>
+            <ArrowDownToLine /> {data.latestIsLocal ? "复制本地副本" : android ? "局域网粘贴" : "取到本机剪贴板"}
           </Button>
-          {data.shortcuts.pasteRegistered && !data.latestIsLocal && <div><Keys shortcut={prefs.pasteKey} mac={mac} /></div>}
+          {shortcuts?.pasteRegistered && !data.latestIsLocal && <div><Keys shortcut={shortcuts.preferences.pasteKey} mac={mac} /></div>}
         </div>
+        {android && data.canPublish && <Button variant="ghost" className="min-h-10 w-full" disabled={busy || !ready} onClick={pickFiles}>
+          <FolderOpen /> 选择文件发送
+        </Button>}
       </div>
     </section>
   )
-}
-
-function formatBytes(bytes: number) {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${bytes} B`
 }
 
 function ContentPreview({ item }: { item: Item }) {
