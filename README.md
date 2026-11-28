@@ -72,6 +72,14 @@ cargo test -p aaron-yang-lan-clipboard
 
 数据存放在 Tauri 的应用本地数据目录 `com.aaronyang.lanclipboard`。工作组和设备身份、快捷键设置、最新共享内容分开存放。首用时如收到 Windows 防火墙提示，可选择允许本应用在当前受信任的专用网络中通信。
 
+## 自动构建与发布
+
+向 `main` 推送或提交 PR 时，GitHub Actions 会构建前端并运行 Rust 工作区测试。维护者可从 `main` 手动运行 Windows and Android Release，也可以推送与项目版本一致的 `vX.Y.Z` 标签。两个安装包都通过校验才会发布。
+
+[下载 Windows x64 安装包、Android 通用 APK 和 SHA-256 校验文件](https://github.com/ay2015/AaronYangLanClipboard/releases)
+
+Android 发布使用仓库 Actions secrets 中的 `ANDROID_RELEASE_KEYSTORE_BASE64` 和 `ANDROID_RELEASE_KEYSTORE_PASSWORD`。后续版本须继续使用同一签名密钥。安装过调试版的设备首次迁移到正式版时，需要先卸载调试版。
+
 ## 许可证
 
 [MIT](LICENSE)
