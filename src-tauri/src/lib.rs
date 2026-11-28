@@ -984,7 +984,10 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(commands![
         android::publish_files,
-        android::history_file_action
+        android::history_file_action,
+        android::pending_android_share,
+        android::publish_android_share,
+        android::discard_android_share
     ]);
 
     builder

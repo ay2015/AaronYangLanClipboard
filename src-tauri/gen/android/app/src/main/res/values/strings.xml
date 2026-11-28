@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"合肥庐阳区杨洋工具箱"</string>
     <string name="main_activity_title">"合肥庐阳区杨洋工具箱"</string>
+    <string name="share_target_label">局域网剪贴板</string>
 </resources>

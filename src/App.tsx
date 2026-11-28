@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { getVersion } from "@tauri-apps/api/app"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import {
@@ -15,7 +16,7 @@ import { ClipboardPanel, DeviceIcon, DeviceIp, SetupPanel } from "@/components/w
 import { GroupModeChoices, GroupPanel, MyGroups, NearbyGroups } from "@/components/group-panels"
 import { HelpCenter } from "@/components/help-center"
 import { HistoryPanel } from "@/components/history-panel"
-import { WindowTitleBar } from "@/components/window-title-bar"
+import { AppVersion, WindowTitleBar } from "@/components/window-title-bar"
 import { groupModes, platformName, type Device, type Feedback, type Group, type GroupMode, type GroupSummary, type NearbyGroup, type QuickMenu, type Workspace } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
@@ -40,12 +41,16 @@ type AppDialog = GroupDialog | { kind: "quick"; menu: QuickMenu } | { kind: "dev
 export function App() {
   const [tab, setTab] = useState<Tab>("clipboard")
   const [data, setData] = useState<Workspace>()
+  const [version, setVersion] = useState<string>()
   const [dialog, setDialog] = useState<AppDialog | null>(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
   const [dismissedNotice, setDismissedNotice] = useState<string>()
   const [startupError, setStartupError] = useState("")
   const [dialogError, setDialogError] = useState("")
+  const [pendingShare, setPendingShare] = useState<string | null>(null)
+  const [publishingShare, setPublishingShare] = useState(false)
+  const attemptedShare = useRef<string | null>(null)
   const mutating = useRef(false)
   const generation = useRef(0)
   const nameDialogTrigger = useRef<HTMLElement | null>(null)
@@ -63,6 +68,24 @@ export function App() {
   }, [])
 
   useEffect(() => {
+    if (!android || !isTauri()) return
+    let stopped = false
+    let request = 0
+    const refresh = () => {
+      const current = ++request
+      void invoke<string | null>("pending_android_share").then((id) => {
+        if (!stopped && current === request) setPendingShare(id)
+      }).catch(() => {})
+    }
+    const subscription = listen("android-shares-changed", refresh)
+    void subscription.then(refresh, refresh)
+    return () => {
+      stopped = true
+      void subscription.then((unsubscribe) => unsubscribe()).catch(() => {})
+    }
+  }, [android])
+
+  useEffect(() => {
     content.current?.scrollTo(0, 0)
   }, [tab])
 
@@ -73,6 +96,10 @@ export function App() {
     }
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
+    void getVersion().then((value) => {
+      if (!cancelled) setVersion(value)
+    }).catch(() => {})
+
     async function load() {
       const startedAt = generation.current
       try {
@@ -126,7 +153,7 @@ export function App() {
     }
   }, [noticeId, dismissNotice])
 
-  async function perform<T>(action: string, args?: Record<string, unknown>, success?: (result: T) => void, inDialog = false) {
+  const perform = useCallback(async <T,>(action: string, args?: Record<string, unknown>, success?: (result: T) => void, inDialog = false) => {
     if (mutating.current) return false
     mutating.current = true
     generation.current += 1
@@ -147,7 +174,24 @@ export function App() {
       mutating.current = false
       setBusy(false)
     }
-  }
+  }, [])
+
+  const publishShare = useCallback(async (id: string, groupId: string) => {
+    setPublishingShare(true)
+    try {
+      await perform<string>("publish_android_share", { id, groupId }, (message) => {
+        setFeedback({ message, error: false })
+      })
+    } finally {
+      setPublishingShare(false)
+    }
+  }, [perform])
+
+  useEffect(() => {
+    if (!pendingShare || !data || busy || dialog || attemptedShare.current === pendingShare) return
+    attemptedShare.current = pendingShare
+    if (group) void publishShare(pendingShare, group.id)
+  }, [busy, data, dialog, group, pendingShare, publishShare])
 
   function openDialog(value: AppDialog) {
     if ((value.kind === "device-name" || value.kind === "rename") && document.activeElement instanceof HTMLElement) {
@@ -282,9 +326,10 @@ export function App() {
       {android ? (
         <header className="flex shrink-0 items-center gap-2.5 border-b bg-[#eff2f8] px-4 py-2.5">
           <img src={icon} alt="" className="size-8 shrink-0" />
-          <p className="truncate text-sm font-semibold">局域网剪贴板</p>
+          <p className="min-w-0 truncate text-sm font-semibold">局域网剪贴板</p>
+          <AppVersion version={version} />
         </header>
-      ) : <WindowTitleBar icon={icon} onError={(error) => setFeedback({ message: `无法操作窗口。 ${String(error)}`, error: true })} />}
+      ) : <WindowTitleBar icon={icon} version={version} onError={(error) => setFeedback({ message: `无法操作窗口。 ${String(error)}`, error: true })} />}
       <div ref={content} className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", !android && "lg:grid lg:grid-cols-[230px_minmax(0,1fr)]")}>
         {!android && <aside className="flex flex-col border-b bg-[#eff2f8] px-4 py-3 sm:px-5 lg:sticky lg:top-0 lg:h-[calc(100dvh-3rem)] lg:border-r lg:border-b-0 lg:py-5">
           <nav aria-label="主导航" className="order-1 mt-2 grid grid-cols-5 gap-1 lg:order-0 lg:mt-0 lg:flex lg:flex-col lg:gap-1.5">
@@ -329,6 +374,28 @@ export function App() {
           <div className="grid gap-5">
             {tab !== "help" && startupError && !data && <Banner error>{startupError}</Banner>}
             {tab !== "help" && !data && !startupError && <p className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={18} className="animate-spin" /> 正在连接本机服务…</p>}
+            {android && pendingShare && (
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+                <div className="min-w-0" role="status">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold">
+                    {publishingShare ? <LoaderCircle size={18} className="animate-spin text-primary" aria-hidden /> : <ArrowUpFromLine size={18} className="text-primary" aria-hidden />}
+                    {publishingShare ? "正在发布系统分享…" : "系统分享待发布"}
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground wrap-anywhere">
+                    {group ? `目标小组 · ${group.name}` : data ? "请先创建或选择一个剪贴组。" : "正在连接本机服务。"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" className="min-h-11" disabled={busy || !data}
+                    onClick={() => void perform("discard_android_share", { id: pendingShare })}>取消分享</Button>
+                  {group ? (
+                    <Button className="min-h-11" disabled={busy} onClick={() => void publishShare(pendingShare, group.id)}>发布分享</Button>
+                  ) : (
+                    <Button className="min-h-11" disabled={busy || !data} onClick={() => selectTab("devices")}>选择剪贴组</Button>
+                  )}
+                </div>
+              </section>
+            )}
             {approvals.map((request) => (
               <section key={request.ticket} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#cddaff] bg-[#eef3ff] px-5 py-4">
                 <div className="min-w-0">

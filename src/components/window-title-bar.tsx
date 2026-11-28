@@ -2,13 +2,25 @@ import { useEffect, useState } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Copy, Minus, Square, X } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 type WindowAction = "minimize" | "toggleMaximize" | "close"
 
 const controlClass = "grid h-10 w-11 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[#e1e7f2] hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
 
-export function WindowTitleBar({ icon, onError }: { icon: string; onError: (error: unknown) => void }) {
+export function AppVersion({ version }: { version?: string }) {
+  if (!version) return null
+
+  return (
+    <Badge variant="outline" className="pointer-events-none bg-card text-muted-foreground tabular-nums">
+      <span className="sr-only">当前版本 </span>
+      v{version}
+    </Badge>
+  )
+}
+
+export function WindowTitleBar({ icon, version, onError }: { icon: string; version?: string; onError: (error: unknown) => void }) {
   const [nativeWindow] = useState(() => isTauri() ? getCurrentWindow() : null)
   const [maximized, setMaximized] = useState(false)
 
@@ -43,6 +55,7 @@ export function WindowTitleBar({ icon, onError }: { icon: string; onError: (erro
       <div data-tauri-drag-region="" className="flex h-full min-w-0 flex-1 items-center gap-2.5 pl-4 sm:pl-5">
         <img src={icon} alt="" className="pointer-events-none size-6 shrink-0 object-contain" draggable={false} />
         <span className="pointer-events-none min-w-0 truncate text-sm font-semibold tracking-tight">合肥庐阳区杨洋工具箱</span>
+        <AppVersion version={version} />
         <span className="pointer-events-none hidden shrink-0 border-l border-[#d4dce9] pl-2.5 text-xs text-muted-foreground sm:block">局域网剪贴板</span>
       </div>
       {nativeWindow && (

@@ -6,9 +6,11 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -17,10 +19,12 @@ import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 import java.io.File
@@ -32,7 +36,13 @@ private const val IMAGE_LIMIT = 128L * 1024 * 1024
 private const val APK_MIME = "application/vnd.android.package-archive"
 
 @InvokeArg
-class CaptureArgs { var directory: String = "" }
+class CaptureArgs {
+    var directory: String = ""
+    var id: String = ""
+}
+
+@InvokeArg
+class WatchSharesArgs { lateinit var channel: Channel }
 
 @InvokeArg
 class WriteArgs {
@@ -51,6 +61,7 @@ class FileActionArgs {
 class AndroidClipboardPlugin(private val activity: Activity) : Plugin(activity) {
     private val resolver get() = activity.contentResolver
     private val clipboard get() = activity.getSystemService(ClipboardManager::class.java)
+    private val shares get() = (activity as MainActivity).shares
     private var multicast: WifiManager.MulticastLock? = null
 
     override fun load(webView: WebView) {
@@ -85,10 +96,60 @@ class AndroidClipboardPlugin(private val activity: Activity) : Plugin(activity) 
             capture(invoke, uris)
         } else {
             val text = items.mapNotNull { it.text?.toString() }.joinToString("\n")
-            require(text.isNotEmpty()) { "剪贴板没有可共享的文本、图片或文件" }
-            require(text.toByteArray().size <= 4 * 1024 * 1024) { "单次共享的文本不超过 4 MiB" }
-            invoke.resolveObject(mapOf("text" to text))
+            captureText(invoke, text, "剪贴板没有可共享的文本、图片或文件")
         }
+    }
+
+    @Command
+    fun watchShares(invoke: Invoke) = respond(invoke) {
+        val channel = invoke.parseArgs(WatchSharesArgs::class.java).channel
+        shares.onChange = { channel.sendObject(true) }
+        if (shares.first != null) shares.onChange?.invoke()
+        invoke.resolve()
+    }
+
+    @Command
+    fun pendingShare(invoke: Invoke) {
+        val id = shares.first?.id
+        if (id == null) invoke.resolve() else invoke.resolveObject(id)
+    }
+
+    @Command
+    fun finishShare(invoke: Invoke) = respond(invoke) {
+        shares.finish(invoke.parseArgs(CaptureArgs::class.java).id)
+        invoke.resolve()
+    }
+
+    @Command
+    fun readShare(invoke: Invoke) = respond(invoke) {
+        val id = invoke.parseArgs(CaptureArgs::class.java).id
+        val intent = shares.first?.takeIf { it.id == id }?.intent ?: error("这次分享已处理")
+        val clip = intent.clipData
+        val items = if (clip == null) emptyList() else (0 until clip.itemCount).map(clip::getItemAt)
+        val streams = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        val uris = streams.ifEmpty { items.mapNotNull { it.uri } }.distinct()
+        if (uris.isNotEmpty()) {
+            require(uris.all { uri ->
+                uri.scheme == ContentResolver.SCHEME_CONTENT &&
+                    activity.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+            }) { "分享来源未授予文件读取权限，请从原应用重新分享" }
+            capture(invoke, uris, intent.type)
+        } else {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                ?.takeIf { it.isNotEmpty() } ?: items.mapNotNull { it.text?.toString() }.joinToString("\n")
+            captureText(invoke, text, "这次分享没有可发布的文本、图片或文件")
+        }
+    }
+
+    private fun captureText(invoke: Invoke, text: String, emptyMessage: String) {
+        require(text.isNotEmpty()) { emptyMessage }
+        require(text.toByteArray().size <= 4 * 1024 * 1024) { "单次共享的文本不超过 4 MiB" }
+        invoke.resolveObject(mapOf("text" to text))
     }
 
     @Command
@@ -114,14 +175,13 @@ class AndroidClipboardPlugin(private val activity: Activity) : Plugin(activity) 
         capture(invoke, uris.distinct())
     }
 
-    private fun capture(invoke: Invoke, uris: List<Uri>) {
+    private fun capture(invoke: Invoke, uris: List<Uri>, offeredType: String? = null) {
         val directory = File(invoke.parseArgs(CaptureArgs::class.java).directory).canonicalFile
         check(directory.isDirectory && directory.path.startsWith(activity.cacheDir.canonicalPath + File.separator))
         require(uris.size in 1..128) { "请选择 1–128 个文件" }
         worker(invoke) {
-            val image = uris.size == 1 && resolver.getType(uris[0])?.let {
-                it in setOf("image/png", "image/jpeg", "image/webp")
-            } == true
+            val image = uris.size == 1 && (resolver.getType(uris[0]) ?: offeredType) in
+                setOf("image/png", "image/jpeg", "image/webp")
             var remaining = if (image) IMAGE_LIMIT else FILE_LIMIT
             val buffer = ByteArray(128 * 1024)
             val paths = uris.mapIndexed { index, uri ->

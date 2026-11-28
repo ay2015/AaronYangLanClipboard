@@ -10,6 +10,7 @@ use std::{
 };
 use tauri::{
     AppHandle, Emitter, Manager, Wry,
+    ipc::Channel,
     plugin::{Builder, PluginHandle, TauriPlugin},
 };
 use uuid::Uuid;
@@ -22,6 +23,20 @@ pub fn init() -> TauriPlugin<Wry> {
             let clipboard = api
                 .register_android_plugin("com.aaronyang.lanclipboard", "AndroidClipboardPlugin")?;
             app.manage(ClipboardBridge(clipboard));
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let notify = app.clone();
+                let channel =
+                    Channel::<bool>::new(move |_| notify.emit("android-shares-changed", ()));
+                let bridge = app.state::<ClipboardBridge>();
+                if let Err(error) = bridge
+                    .0
+                    .run_mobile_plugin_async::<()>("watchShares", json!({ "channel": channel }))
+                    .await
+                {
+                    eprintln!("无法监听 Android 分享：{error}");
+                }
+            });
             Ok(())
         })
         .build()
@@ -36,9 +51,15 @@ struct Captured {
     cancelled: bool,
 }
 
+enum CaptureSource {
+    Clipboard,
+    Picker,
+    Share { id: Uuid, group: Uuid },
+}
+
 pub async fn operate(app: &AppHandle, action: Action) -> Result<String> {
     if matches!(action, Action::Publish) {
-        return publish(app, false).await;
+        return publish(app, CaptureSource::Clipboard).await;
     }
     let state = app.state::<AppState>();
     let _operation = state
@@ -64,17 +85,71 @@ pub async fn operate(app: &AppHandle, action: Action) -> Result<String> {
 
 #[tauri::command]
 pub async fn publish_files(app: AppHandle) -> CommandResult<String> {
-    command(publish(&app, true).await)
+    command(publish(&app, CaptureSource::Picker).await)
 }
 
-async fn publish(app: &AppHandle, pick_files: bool) -> Result<String> {
+#[tauri::command]
+pub async fn pending_android_share(app: AppHandle) -> CommandResult<Option<Uuid>> {
+    let bridge = app.state::<ClipboardBridge>();
+    command(
+        bridge
+            .0
+            .run_mobile_plugin_async("pendingShare", ())
+            .await
+            .map_err(Into::into),
+    )
+}
+
+#[tauri::command]
+pub async fn publish_android_share(
+    app: AppHandle,
+    id: Uuid,
+    group_id: Uuid,
+) -> CommandResult<String> {
+    command(
+        publish(
+            &app,
+            CaptureSource::Share {
+                id,
+                group: group_id,
+            },
+        )
+        .await,
+    )
+}
+
+#[tauri::command]
+pub async fn discard_android_share(app: AppHandle, id: Uuid) -> CommandResult<()> {
+    let state = app.state::<AppState>();
+    let _operation = command(
+        state
+            .clipboard_operation
+            .try_lock()
+            .context("请等待上一次剪贴板操作完成"),
+    )?;
+    command(finish_share(&app, id).await)
+}
+
+async fn finish_share(app: &AppHandle, id: Uuid) -> Result<()> {
+    let bridge = app.state::<ClipboardBridge>();
+    bridge
+        .0
+        .run_mobile_plugin_async::<()>("finishShare", json!({ "id": id }))
+        .await?;
+    Ok(())
+}
+
+async fn publish(app: &AppHandle, source: CaptureSource) -> Result<String> {
     let state = app.state::<AppState>();
     let _operation = state
         .clipboard_operation
         .try_lock()
         .context("请等待上一次剪贴板操作完成")?;
     let station = &state.station;
-    let group = station.active_id().context("请先选择当前剪贴组")?;
+    let group = match source {
+        CaptureSource::Share { group, .. } => group,
+        _ => station.active_id().context("请先选择当前剪贴组")?,
+    };
     station.check_publish(group).await?;
     let cache = app.path().app_cache_dir()?;
     tokio::fs::create_dir_all(&cache).await?;
@@ -83,14 +158,15 @@ async fn publish(app: &AppHandle, pick_files: bool) -> Result<String> {
     let inbox = tempfile::Builder::new()
         .prefix("clipboard-")
         .tempdir_in(cache)?;
+    let (method, args) = match source {
+        CaptureSource::Clipboard => ("read", json!({ "directory": inbox.path() })),
+        CaptureSource::Picker => ("pick", json!({ "directory": inbox.path() })),
+        CaptureSource::Share { id, .. } => {
+            ("readShare", json!({ "directory": inbox.path(), "id": id }))
+        }
+    };
     let bridge = app.state::<ClipboardBridge>();
-    let captured: Captured = bridge
-        .0
-        .run_mobile_plugin_async(
-            if pick_files { "pick" } else { "read" },
-            json!({ "directory": inbox.path() }),
-        )
-        .await?;
+    let captured: Captured = bridge.0.run_mobile_plugin_async(method, args).await?;
     if captured.cancelled {
         return Ok("已取消选择".into());
     }
@@ -115,6 +191,9 @@ async fn publish(app: &AppHandle, pick_files: bool) -> Result<String> {
             .await?
     };
     station.publish(group, item).await?;
+    if let CaptureSource::Share { id, .. } = source {
+        finish_share(app, id).await?;
+    }
     Ok("已发布到当前小组".into())
 }
 
