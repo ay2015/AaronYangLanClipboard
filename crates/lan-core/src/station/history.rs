@@ -78,45 +78,52 @@ impl Station {
         publication: Publication,
         remote: bool,
     ) -> Result<()> {
-        {
+        let item_id = publication.item.id;
+        let same_item = |entry: &HistoryEntry| entry.group_id == id && entry.item.id == item_id;
+        let display_name = {
             let saved = self.saved.lock().unwrap();
             ensure!(saved.active == Some(id), "当前小组已切换，请重新取用");
             let group = Self::joined_group(&saved, id)?;
-            if (!remote || group.local_copy.as_ref() == Some(&publication))
-                && saved
-                    .history
-                    .iter()
-                    .any(|entry| entry.group_id == id && entry.item.id == publication.item.id)
-            {
-                return Ok(());
-            }
-        }
-        self.edit(|saved| {
-            ensure!(saved.active == Some(id), "当前小组已切换，请重新取用");
-            let group = Self::joined_group(saved, id)?;
+            let previous = saved.history.iter().find(|entry| same_item(entry));
             let publisher = publication
                 .publisher
                 .as_deref()
                 .unwrap_or_else(|| group.journal.leader());
-            let device_name = if publisher == saved.identity.device.id {
-                saved.identity.device.name.clone()
+            let identity = &saved.identity.device;
+            let reported_name = if publisher == identity.id {
+                Some(identity.name.as_str())
             } else {
-                group
-                    .journal
-                    .device(publisher)
-                    .map(|device| device.name.clone())
-                    .unwrap_or_else(|| "小组设备".to_owned())
+                publication.publisher_display_name()
             };
-            if !saved
-                .history
-                .iter()
-                .any(|entry| entry.group_id == id && entry.item.id == publication.item.id)
+            let name = reported_name
+                .map(str::to_owned)
+                .or_else(|| previous.map(|entry| entry.publisher.clone()))
+                .or_else(|| {
+                    group.journal.device(publisher).map(|device| {
+                        Self::view_device(device, identity, &self.local.lock().unwrap(), false).name
+                    })
+                })
+                .unwrap_or_else(|| "小组设备".to_owned());
+            if (!remote || group.local_copy.as_ref() == Some(&publication))
+                && previous.is_some_and(|entry| entry.publisher == name)
             {
+                return Ok(());
+            }
+            name
+        };
+        self.edit(|saved| {
+            ensure!(saved.active == Some(id), "当前小组已切换，请重新取用");
+            let group = Self::joined_group(saved, id)?;
+            if let Some(index) = saved.history.iter().position(same_item) {
+                if saved.history[index].publisher != display_name {
+                    Arc::make_mut(&mut saved.history)[index].publisher = display_name;
+                }
+            } else {
                 let entry = HistoryEntry {
                     id: Uuid::new_v4(),
                     group_id: id,
                     group_name: group.name().to_owned(),
-                    publisher: device_name,
+                    publisher: display_name,
                     received_at: now(),
                     item: publication.item.clone(),
                 };

@@ -61,6 +61,43 @@ struct Publication {
     item: Item,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publisher_name: Option<String>,
+}
+
+impl Publication {
+    fn from_device(item: Item, device: &Device) -> Self {
+        Self {
+            item,
+            publisher: Some(device.id.clone()),
+            publisher_name: Some(device.name.clone()),
+        }
+    }
+
+    fn for_transfer(&self, host: &Device) -> Self {
+        let (publisher, name) = self.publisher_on_host(host);
+        Self {
+            item: self.item.clone(),
+            publisher: Some(publisher.to_owned()),
+            publisher_name: name.map(str::to_owned),
+        }
+    }
+
+    fn publisher_on_host<'a>(&'a self, host: &'a Device) -> (&'a str, Option<&'a str>) {
+        let publisher = self.publisher.as_deref().unwrap_or(&host.id);
+        let name = if publisher == host.id {
+            Some(host.name.as_str())
+        } else {
+            self.publisher_display_name()
+        };
+        (publisher, name)
+    }
+
+    fn publisher_display_name(&self) -> Option<&str> {
+        self.publisher_name
+            .as_deref()
+            .filter(|name| validate_name(name).is_ok())
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -523,6 +560,8 @@ impl Station {
             let publisher = publication.publisher.as_deref().or(leader)?;
             Some(if publisher == identity.id {
                 "本机".into()
+            } else if let Some(name) = publication.publisher_display_name() {
+                name.to_owned()
             } else {
                 state?.journal.device(publisher).map_or_else(
                     || "组内设备".into(),

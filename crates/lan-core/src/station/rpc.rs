@@ -44,6 +44,8 @@ pub(super) enum Request {
     Publish {
         group: Uuid,
         item: Item,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        publisher_name: Option<String>,
     },
     Ask {
         group: Uuid,
@@ -117,6 +119,8 @@ pub(super) enum Reply {
         item: Item,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         publisher: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        publisher_name: Option<String>,
     },
     Problem {
         message: String,
@@ -256,17 +260,24 @@ impl Station {
                     item.fits_file_limit(max_file_bytes),
                     "本机版本无法接收这批文件，请更新工具箱后重试"
                 );
+                let (publisher, name) = publication.publisher_on_host(&saved.identity.device);
                 wire.send(&Reply::Clipboard {
                     item: item.clone(),
-                    publisher: publication.publisher.clone(),
+                    publisher: Some(publisher.to_owned()),
+                    publisher_name: name.map(str::to_owned),
                 })
                 .await?;
                 // The receiver expects file bytes after the header. An error ends the stream.
                 let _ = self.store.send(item, wire).await;
                 return Ok(None);
             }
-            Request::Publish { group, item } => {
-                self.accept_publication(wire, group, item).await?;
+            Request::Publish {
+                group,
+                item,
+                publisher_name,
+            } => {
+                self.accept_publication(wire, group, item, publisher_name)
+                    .await?;
                 Reply::Ok
             }
             Request::Ask {
@@ -392,7 +403,7 @@ impl Station {
                         (supports_folders || publication.item.kind != ItemKind::Folders)
                             && publication.item.fits_file_limit(max_file_bytes)
                     })
-                    .cloned()
+                    .map(|publication| publication.for_transfer(&saved.identity.device))
             } else {
                 None
             },

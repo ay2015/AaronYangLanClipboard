@@ -1,6 +1,6 @@
 use super::{
-    Context, FILE_TRANSFER_LIFETIME, GroupMode, GroupState, Item, ItemKind, Publication,
-    RPC_LIFETIME, Result, Saved, Station, Uuid, Wire, bail, ensure, rpc, timeout,
+    Context, Device, FILE_TRANSFER_LIFETIME, GroupMode, GroupState, Item, ItemKind, Publication,
+    RPC_LIFETIME, Result, Saved, Station, Uuid, Wire, bail, ensure, rpc, timeout, validate_name,
 };
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -19,15 +19,12 @@ impl GroupState {
                 || self.mode == GroupMode::Free && self.journal.has(device_id))
     }
 
-    fn record_publication(&mut self, item: Item, publisher: String, order: u64) -> Result<()> {
+    fn record_publication(&mut self, publication: Publication, order: u64) -> Result<()> {
         ensure!(
             order > self.publication_order,
             "已有更新的发布，或小组模式已切换"
         );
-        self.latest = Some(Publication {
-            item,
-            publisher: Some(publisher),
-        });
+        self.latest = Some(publication);
         self.publication_order = order;
         Ok(())
     }
@@ -75,12 +72,9 @@ impl Station {
             return self.edit(|saved| {
                 ensure!(saved.active == Some(id), "当前小组已切换，请重新发布");
                 Self::leader_group(saved, id)?;
-                let publisher = saved.identity.device.id.clone();
-                Self::group_mut(saved, id)?.record_publication(
-                    item,
-                    publisher,
-                    self.next_publication_order(),
-                )
+                let publication = Publication::from_device(item, &saved.identity.device);
+                Self::group_mut(saved, id)?
+                    .record_publication(publication, self.next_publication_order())
             });
         }
 
@@ -110,6 +104,7 @@ impl Station {
                 rpc::Request::Publish {
                     group: id,
                     item: item.clone(),
+                    publisher_name: Some(saved.identity.device.name.clone()),
                 },
             )
             .await?
@@ -125,7 +120,7 @@ impl Station {
         .await
         .context("发布剪贴板内容超时，请重试")??;
 
-        self.remember_local_copy(id, &item, saved.identity.device.id)
+        self.remember_local_copy(id, item, &saved.identity.device)
             .context("已发布到小组，本地副本保存失败")?;
         self.refresh_group(id).await;
         Ok(())
@@ -136,6 +131,7 @@ impl Station {
         wire: &mut Wire,
         id: Uuid,
         mut item: Item,
+        publisher_name: Option<String>,
     ) -> Result<()> {
         item.validate()?;
         let (order, membership, handoff) = {
@@ -171,7 +167,12 @@ impl Station {
                 state.journal.admission_revision(&wire.peer) == Some(membership),
                 "本机的组员身份已变更，请重新加入后发布"
             );
-            Self::group_mut(saved, id)?.record_publication(item, wire.peer.clone(), order)
+            let publication = Publication {
+                item,
+                publisher: Some(wire.peer.clone()),
+                publisher_name: publisher_name.filter(|name| validate_name(name).is_ok()),
+            };
+            Self::group_mut(saved, id)?.record_publication(publication, order)
         })
     }
 
@@ -189,39 +190,42 @@ impl Station {
             let leader = journal
                 .device(journal.leader())
                 .context("找不到小组协调设备")?;
-            let (mut wire, item, publisher) = timeout(RPC_LIFETIME, async {
+            let (mut wire, publication) = timeout(RPC_LIFETIME, async {
                 let mut wire = self.connect(&saved.identity, leader).await?;
-                let rpc::Reply::Clipboard { item, publisher } = self
+                let rpc::Reply::Clipboard {
+                    item,
+                    publisher,
+                    publisher_name,
+                } = self
                     .call(&mut wire, rpc::Request::Fetch { group: id })
                     .await?
                 else {
                     bail!("未收到共享内容");
                 };
-                Ok::<_, anyhow::Error>((wire, item, publisher))
+                let publication = Publication {
+                    item,
+                    publisher: publisher.or_else(|| Some(leader.id.clone())),
+                    publisher_name,
+                };
+                Ok::<_, anyhow::Error>((wire, publication))
             })
             .await
             .context("等待小组响应超时，请重试")??;
             timeout(
-                transfer_lifetime(item.kind),
-                self.store.receive(&item, &mut wire),
+                transfer_lifetime(publication.item.kind),
+                self.store.receive(&publication.item, &mut wire),
             )
             .await
             .context("获取剪贴板内容超时，请重试")??;
-            Publication {
-                item,
-                publisher: publisher.or_else(|| Some(leader.id.clone())),
-            }
+            publication
         };
         let item = publication.item.clone();
         self.record_receipt(id, publication, !is_local_leader)?;
         Ok(item)
     }
 
-    fn remember_local_copy(&self, id: Uuid, item: &Item, publisher: String) -> Result<()> {
-        let publication = Publication {
-            item: item.clone(),
-            publisher: Some(publisher),
-        };
+    fn remember_local_copy(&self, id: Uuid, item: Item, publisher: &Device) -> Result<()> {
+        let publication = Publication::from_device(item, publisher);
         {
             let saved = self.saved.lock().unwrap();
             ensure!(saved.active == Some(id), "当前小组已切换");

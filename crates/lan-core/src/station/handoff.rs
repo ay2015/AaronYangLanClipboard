@@ -153,7 +153,10 @@ impl Station {
             rpc::Request::Prepare {
                 journal: journal.clone(),
                 ticket,
-                item: state.latest.clone(),
+                item: state
+                    .latest
+                    .as_ref()
+                    .map(|publication| publication.for_transfer(&saved.identity.device)),
                 admission: state.admission.clone(),
                 mode: state.mode,
                 display_name: state.display_name.clone(),

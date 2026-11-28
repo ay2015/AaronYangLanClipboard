@@ -27,15 +27,26 @@ fn received_history_survives_restart_and_selected_deletion() {
         let sender = station(&root, "Computer").await;
         let receiver = station(&root, "Android").await;
         let group = sender
-            .create_group("History".into(), String::new(), GroupMode::Free)
+            .create_group("History".into(), String::new(), GroupMode::MainDevice)
             .await
             .unwrap();
         join(&sender, &receiver, "History", "").await;
 
         let file = root.path().join("sample.apk");
         fs::write(&file, b"APK test file").unwrap();
+        let apk = sender.store().files(vec![file]).await.unwrap();
+        sender.publish(group, apk.clone()).await.unwrap();
+        assert_eq!(receiver.fetch(group).await.unwrap(), apk);
+        let first_receipt = receiver.history().remove(0);
+        assert_eq!(first_receipt.publisher, "Computer");
+        sender.set_device_name(Some("办公室电脑".into())).unwrap();
+        assert_eq!(receiver.fetch(group).await.unwrap(), apk);
+        let updated = receiver.history();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].id, first_receipt.id);
+        assert_eq!(updated[0].received_at, first_receipt.received_at);
+        assert_eq!(updated[0].publisher, "办公室电脑");
         for item in [
-            sender.store().files(vec![file]).await.unwrap(),
             sender.store().image(vec![13; 80], 20, 20).await.unwrap(),
             sender.store().text("Keep this text".into()).await.unwrap(),
         ] {
@@ -45,7 +56,7 @@ fn received_history_survives_restart_and_selected_deletion() {
         }
         let history = receiver.history();
         assert_eq!(history.len(), 3);
-        assert!(history.iter().all(|entry| entry.publisher == "Computer"
+        assert!(history.iter().all(|entry| entry.publisher == "办公室电脑"
             && entry.group_name == "History"
             && entry.received_at > 0));
         assert_eq!(history[1].item.kind, ItemKind::Image);
@@ -58,7 +69,9 @@ fn received_history_survives_restart_and_selected_deletion() {
     });
     runtime().block_on(async {
         let receiver = station(&root, "Android").await;
-        assert_eq!(receiver.history().len(), 3);
+        let history = receiver.history();
+        assert_eq!(history.len(), 3);
+        assert!(history.iter().all(|entry| entry.publisher == "办公室电脑"));
         let removed = receiver
             .delete_history(vec![apk_id, apk_id, Uuid::new_v4()])
             .await
@@ -242,6 +255,7 @@ async fn free_group_members_share_the_latest_and_keep_the_mode_after_admin_hando
             .is_err()
     );
 
+    first.set_device_name(Some("设计电脑".into())).unwrap();
     first
         .publish(
             group,
@@ -251,7 +265,11 @@ async fn free_group_members_share_the_latest_and_keep_the_mode_after_admin_hando
         .unwrap();
     let original = second.fetch(group).await.unwrap();
     assert_eq!(original.preview, "First text");
-    assert_eq!(second.snapshot().latest_publisher.as_deref(), Some("First"));
+    assert_eq!(
+        second.snapshot().latest_publisher.as_deref(),
+        Some("设计电脑")
+    );
+    assert_eq!(second.history()[0].publisher, "设计电脑");
 
     admin
         .set_group_mode(group, GroupMode::MainDevice)
@@ -278,6 +296,7 @@ async fn free_group_members_share_the_latest_and_keep_the_mode_after_admin_hando
         .image(image_bytes.clone(), 400, 500)
         .await
         .unwrap();
+    second.set_device_name(Some("测试手机".into())).unwrap();
     second.publish(group, image).await.unwrap();
     let latest = first.fetch(group).await.unwrap();
     assert_eq!(latest.kind, ItemKind::Image);
@@ -285,7 +304,11 @@ async fn free_group_members_share_the_latest_and_keep_the_mode_after_admin_hando
         std::fs::read(first.store().part_path(&latest, 0).unwrap()).unwrap(),
         image_bytes
     );
-    assert_eq!(first.snapshot().latest_publisher.as_deref(), Some("Second"));
+    assert_eq!(
+        first.snapshot().latest_publisher.as_deref(),
+        Some("测试手机")
+    );
+    assert_eq!(first.history()[0].publisher, "测试手机");
 
     first.request_handoff(group).await.unwrap();
     admin
@@ -293,8 +316,12 @@ async fn free_group_members_share_the_latest_and_keep_the_mode_after_admin_hando
         .await
         .unwrap();
     assert_eq!(first.snapshot().group.unwrap().mode, GroupMode::Free);
-    assert_eq!(first.snapshot().latest_publisher.as_deref(), Some("Second"));
+    assert_eq!(
+        first.snapshot().latest_publisher.as_deref(),
+        Some("测试手机")
+    );
     assert_eq!(admin.fetch(group).await.unwrap(), latest);
+    assert_eq!(admin.history()[0].publisher, "测试手机");
 
     second
         .publish(

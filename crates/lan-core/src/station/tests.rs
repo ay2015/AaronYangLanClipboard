@@ -373,6 +373,7 @@ async fn delayed_upload_cannot_replace_a_newer_publication_or_publish_after_remo
             rpc::Request::Publish {
                 group,
                 item: item.clone(),
+                publisher_name: None,
             },
         )
         .await
@@ -397,6 +398,7 @@ async fn delayed_upload_cannot_replace_a_newer_publication_or_publish_after_remo
             rpc::Request::Publish {
                 group,
                 item: item.clone(),
+                publisher_name: None,
             },
         )
         .await
