@@ -116,7 +116,7 @@ export const helpCategories: { title: string; topics: HelpTopic[] }[] = [
       {
         id: "shortcuts",
         title: "快捷键与手势",
-        summary: "打开「快捷键」可录入自己的组合键，并查看它们是否已注册。",
+        summary: "打开「设置」可录入自己的组合键，并查看它们是否已注册。",
         sections: [
           {
             title: "局域网复制和粘贴",
@@ -128,10 +128,10 @@ export const helpCategories: { title: string; topics: HelpTopic[] }[] = [
           },
           {
             title: "使用窗口或托盘",
-            text: "发生快捷键冲突，或在 Linux Wayland 下，可以使用托盘或工作台按钮。取到本机剪贴板后，在目标应用中手动粘贴。",
+            text: "发生快捷键冲突，或在 Linux Wayland 下，可以使用托盘或工作台按钮。取到本机剪贴板后，在目标应用中手动粘贴。Windows 可在「设置」开启开机自启动，登录后程序会驻留在托盘。",
           },
         ],
-        action: { target: "shortcuts", label: "打开快捷键设置" },
+        action: { target: "shortcuts", label: "打开设置" },
       },
       {
         id: "troubleshooting",

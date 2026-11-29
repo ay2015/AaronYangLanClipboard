@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "windows")]
+mod autostart;
 #[cfg(desktop)]
 mod browser_controls;
 #[cfg(desktop)]
@@ -707,14 +709,23 @@ fn dispatch(app: &AppHandle, action: Action, focus: Option<native::Focus>) {
 }
 
 #[cfg(desktop)]
-fn command_line_action(arguments: impl IntoIterator<Item = String>) -> Option<Action> {
-    arguments
-        .into_iter()
-        .find_map(|argument| match argument.as_str() {
-            "--publish" => Some(Action::Publish),
-            "--take" => Some(Action::Paste),
-            _ => None,
-        })
+enum DesktopLaunch {
+    Tray,
+    Clipboard(Action),
+}
+
+#[cfg(desktop)]
+fn desktop_launch(arguments: impl IntoIterator<Item = String>) -> Option<DesktopLaunch> {
+    let mut start_in_tray = false;
+    for argument in arguments {
+        match argument.as_str() {
+            "--publish" => return Some(DesktopLaunch::Clipboard(Action::Publish)),
+            "--take" => return Some(DesktopLaunch::Clipboard(Action::Paste)),
+            "--tray" => start_in_tray = true,
+            _ => {}
+        }
+    }
+    start_in_tray.then_some(DesktopLaunch::Tray)
 }
 
 #[cfg(desktop)]
@@ -896,21 +907,40 @@ fn watch_handoff(app: AppHandle) {
 
 #[cfg_attr(target_os = "android", tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(desktop)]
+    let (context, launch) = {
+        let mut context = context;
+        let launch = desktop_launch(std::env::args().skip(1));
+        if launch.is_some()
+            && let Some(window) = context
+                .config_mut()
+                .app
+                .windows
+                .iter_mut()
+                .find(|window| window.label == "main")
+        {
+            window.visible = false;
+            window.focus = false;
+        }
+        (context, launch)
+    };
+
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if let Some(action) = command_line_action(args.into_iter().skip(1)) {
-                dispatch(app, action, None);
-            } else {
-                show(app);
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            |app, args, _| match desktop_launch(args.into_iter().skip(1)) {
+                Some(DesktopLaunch::Clipboard(action)) => dispatch(app, action, None),
+                Some(DesktopLaunch::Tray) => {}
+                None => show(app),
+            },
+        ))
         .plugin(tauri_plugin_notification::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(android::init());
 
-    let builder = builder.setup(|app| {
+    let builder = builder.setup(move |app| {
         let directory = app.path().app_local_data_dir()?;
         #[cfg(target_os = "android")]
         let directory = directory.join("files");
@@ -939,12 +969,12 @@ pub fn run() {
             selection: Mutex::new(None),
         });
         #[cfg(desktop)]
-        setup_desktop(app)?;
+        setup_desktop(app, launch)?;
         Ok(())
     });
 
     macro_rules! commands {
-        ($($extra:path),* $(,)?) => { tauri::generate_handler![
+        ($( $(#[$attribute:meta])* $extra:path),* $(,)?) => { tauri::generate_handler![
             workspace,
             set_device_name,
             copy_device_ip,
@@ -971,7 +1001,7 @@ pub fn run() {
             delete_clipboard_history,
             clear_clipboard_history,
             copy_history,
-            $($extra),*
+            $($(#[$attribute])* $extra),*
         ] };
     }
     #[cfg(desktop)]
@@ -979,7 +1009,11 @@ pub fn run() {
         save_shortcuts,
         save_gesture,
         publish_selection,
-        discard_selection
+        discard_selection,
+        #[cfg(target_os = "windows")]
+        autostart::autostart_enabled,
+        #[cfg(target_os = "windows")]
+        autostart::set_autostart_enabled
     ]);
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(commands![
@@ -990,35 +1024,33 @@ pub fn run() {
         android::discard_android_share
     ]);
 
-    builder
-        .run(tauri::generate_context!())
-        .expect("启动合肥庐阳区杨洋工具箱失败");
+    builder.run(context).expect("启动合肥庐阳区杨洋工具箱失败");
 }
 
 #[cfg(desktop)]
-fn setup_desktop(app: &mut tauri::App) -> tauri::Result<()> {
+fn setup_desktop(app: &mut tauri::App, launch: Option<DesktopLaunch>) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main") {
         browser_controls::apply(&window)?;
     }
     app.state::<AppState>().shortcuts.install(app.handle());
-    let action = command_line_action(std::env::args().skip(1));
-    if create_tray(app.handle()).is_ok()
-        && let Some(window) = app.get_webview_window("main")
-    {
-        let view = window.clone();
-        window.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = view.hide();
+    match create_tray(app.handle()) {
+        Ok(()) => {
+            if let Some(window) = app.get_webview_window("main") {
+                let view = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = view.hide();
+                    }
+                });
             }
-        });
-        if action.is_some() || std::env::args().any(|argument| argument == "--tray") {
-            window.hide()?;
         }
+        Err(_) if launch.is_some() => show(app.handle()),
+        Err(_) => {}
     }
     watch_gesture(app.handle().clone());
     watch_handoff(app.handle().clone());
-    if let Some(action) = action {
+    if let Some(DesktopLaunch::Clipboard(action)) = launch {
         dispatch(app.handle(), action, None);
     }
     Ok(())

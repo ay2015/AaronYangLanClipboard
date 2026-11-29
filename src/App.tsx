@@ -4,13 +4,14 @@ import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import {
   AlertCircle, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BookOpen, Check, ClipboardList,
-  History, Info, Keyboard, LoaderCircle, Network, Pencil, Radio, RefreshCw, X,
+  History, Info, LoaderCircle, Network, Pencil, Radio, RefreshCw, Settings, X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { AutostartSettings } from "@/components/autostart-settings"
 import { ShortcutEditor } from "@/components/shortcut-editor"
 import { ClipboardPanel, DeviceIcon, DeviceIp, SetupPanel } from "@/components/workspace-panels"
 import { GroupModeChoices, GroupPanel, MyGroups, NearbyGroups } from "@/components/group-panels"
@@ -25,7 +26,7 @@ const tabs = [
   { key: "clipboard", label: "工作台", icon: ClipboardList, title: "共享剪贴板", help: "发布或取用当前小组的文本、图片、文件和文件夹。" },
   { key: "devices", label: "剪贴组", icon: Network, title: "设备与剪贴组", help: "可加入多个小组，快捷键只对当前小组生效。" },
   { key: "history", label: "历史", icon: History, title: "收取历史", help: "按内容或接收日期查找已取用的记录。" },
-  { key: "shortcuts", label: "快捷键", icon: Keyboard, title: "快捷键与手势", help: "设置本机的组合键和右键长按操作。" },
+  { key: "shortcuts", label: "设置", icon: Settings, title: "设置", help: "管理系统启动和快捷操作。" },
   { key: "help", label: "帮助", icon: BookOpen, title: "帮助中心", help: "按功能查阅操作指南和常见问题。" },
 ] as const
 type Tab = typeof tabs[number]["key"]
@@ -461,6 +462,7 @@ export function App() {
               </section>
             )}
             {tab === "history" && <HistoryPanel android={android} feedback={setFeedback} />}
+            {data?.device.platform === "windows" && tab === "shortcuts" && <AutostartSettings />}
             {data?.shortcuts && tab === "shortcuts" && (
               <ShortcutEditor status={data.shortcuts} mac={data.device.platform === "macos"} busy={busy}
                 save={(copy, paste) => perform("save_shortcuts", { copy, paste }, () => completed("已保存快捷键"))}
