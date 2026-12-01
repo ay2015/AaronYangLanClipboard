@@ -49,7 +49,7 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   windows:
-    name: Windows x64 installer
+    name: Windows x64 portable EXE
     needs: version
     runs-on: windows-2025
     timeout-minutes: 30
@@ -65,19 +65,17 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - name: Build NSIS installer
-        run: npm run tauri -- build --ci --target x86_64-pc-windows-msvc --bundles nsis -- --locked
-      - name: Verify and name installer
+      - name: Build portable executable
+        run: npm run tauri -- build --ci --target x86_64-pc-windows-msvc --no-bundle -- --locked
+      - name: Verify and name executable
         shell: pwsh
         run: |
           $release = 'target/x86_64-pc-windows-msvc/release'
           $app = Get-Item -LiteralPath "$release/aaron-yang-lan-clipboard.exe"
           if ($app.VersionInfo.ProductVersion -ne $env:VERSION) { throw 'Windows executable version mismatch' }
-          $installers = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*_x64-setup.exe' -File)
-          if ($installers.Count -ne 1) { throw 'Expected one Windows x64 installer' }
           $null = New-Item -ItemType Directory -Path 'target/release-assets' -Force
-          $name = "AaronYangLanClipboard-$env:VERSION-windows-x64-setup.exe"
-          Copy-Item -LiteralPath $installers[0].FullName -Destination "target/release-assets/$name"
+          $name = "AaronYangLanClipboard-$env:VERSION-windows-x64-portable.exe"
+          Copy-Item -LiteralPath $app.FullName -Destination "target/release-assets/$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64
@@ -208,7 +206,7 @@ jobs:
             exit 1
           fi
 
-          windows="AaronYangLanClipboard-$VERSION-windows-x64-setup.exe"
+          windows="AaronYangLanClipboard-$VERSION-windows-x64-portable.exe"
           android="AaronYangLanClipboard-$VERSION-android.apk"
           sha256sum "$windows" "$android" > SHA256SUMS.txt
           assets=("$windows" "$android" SHA256SUMS.txt)

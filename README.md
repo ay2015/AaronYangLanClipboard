@@ -2,6 +2,8 @@
 
 独立的 Windows、macOS、Linux 和 Android 工具。Rust 负责局域网通信和持久化，Tauri 内的 React 界面使用 Tailwind CSS 和 shadcn/ui。Android 通过系统剪贴板和文件选择器读写内容。
 
+Windows x64 绿色版下载后双击 EXE 即可打开。它使用系统的 Microsoft Edge WebView2 Runtime。若系统缺少运行时，可到微软官网下载。 [WebView2 Runtime 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+
 ## 两台设备怎么使用
 
 1. 在同一局域网打开工具箱。先在「剪贴组」中创建小组，填写名称即可。新建小组默认使用自由模式，也可以选择主设备模式和设置加入口令。
@@ -55,9 +57,7 @@ npm ci
 npm run tauri -- dev
 ```
 
-在目标操作系统上运行 `npm run tauri -- build` 构建安装包。只构建可执行文件可以加 `--no-bundle`。
-
-Windows 安装向导会先检查 WebView2 Runtime。需要安装时，向导会从微软下载引导程序并显示安装进度。这一步需要联网。已有 WebView2 的电脑可以直接安装工具箱。[Microsoft WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+在目标操作系统上运行 `npm run tauri -- build`。Windows 默认生成可直接运行的 EXE。构建时用 `--target x86_64-pc-windows-msvc` 指定 x64，产物在 `target/x86_64-pc-windows-msvc/release/`。
 
 Android 使用 Android SDK、JDK 21 和 NDK，设置 `ANDROID_HOME`、`JAVA_HOME` 和 `NDK_HOME`。测试 APK 包含 ARM64 和 x86_64，后者用于 MuMu 等模拟器。[Tauri Android 环境配置](https://v2.tauri.app/start/prerequisites/#android)
 
@@ -76,9 +76,9 @@ cargo test -p aaron-yang-lan-clipboard
 
 ## 自动构建与发布
 
-向 `main` 推送或提交 PR 时，GitHub Actions 会构建前端并运行 Rust 工作区测试。维护者可从 `main` 手动运行 Windows and Android Release，也可以推送与项目版本一致的 `vX.Y.Z` 标签。两个安装包都通过校验才会发布。
+向 `main` 推送或提交 PR 时，GitHub Actions 会构建前端并运行 Rust 工作区测试。维护者可从 `main` 手动运行 Windows and Android Release，也可以推送与项目版本一致的 `vX.Y.Z` 标签。Windows 绿色 EXE 和签名 APK 都通过校验后才会发布。
 
-[下载 Windows x64 安装包、Android 通用 APK 和 SHA-256 校验文件](https://github.com/ay2015/AaronYangLanClipboard/releases)
+[下载 Windows x64 绿色 EXE、Android 通用 APK 和 SHA-256 校验文件](https://github.com/ay2015/AaronYangLanClipboard/releases)
 
 Android 发布使用仓库 Actions secrets 中的 `ANDROID_RELEASE_KEYSTORE_BASE64` 和 `ANDROID_RELEASE_KEYSTORE_PASSWORD`。后续版本须继续使用同一签名密钥。安装过调试版的设备首次迁移到正式版时，需要先卸载调试版。
 

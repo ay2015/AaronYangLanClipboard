@@ -17,7 +17,6 @@ const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
 #[tauri::command]
 pub fn autostart_enabled(app: AppHandle) -> CommandResult<bool> {
-    // The NSIS uninstaller cleans up its product-name entry on uninstall.
     let product = HSTRING::from(app.package_info().name.as_str());
     let mut bytes = 0;
     let status = unsafe {

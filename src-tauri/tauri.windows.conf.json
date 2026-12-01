@@ -1,15 +1,5 @@
 {
   "bundle": {
-    "windows": {
-      "webviewInstallMode": {
-        "type": "downloadBootstrapper",
-        "silent": false
-      },
-      "nsis": {
-        "languages": ["SimpChinese", "English"],
-        "installerIcon": "icons/icon.ico",
-        "uninstallerIcon": "icons/icon.ico"
-      }
-    }
+    "active": false
   }
 }
